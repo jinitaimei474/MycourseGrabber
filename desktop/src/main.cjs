@@ -25,12 +25,21 @@ async function dispatch(action,payload={}){
     case 'credentialsForget':return exclusive(async()=>{await credentials.forget();browser.credentials={username:'',password:''};},'account');
     case 'tennisConnect':return exclusive(signal=>tennis.connect(payload,signal),'tennis');
     case 'tennisConfigure':idle();tennis.configure(payload);return snapshot();
-    case 'tennisStart':idle();if(!tennis.connected)throw Error('请先连接场馆预约');tennis.run().catch(error=>{log(error);emit();});await Promise.resolve();return snapshot();
+    case 'tennisStart':{
+      idle();if(!tennis.connected)throw Error('请先连接场馆预约');
+      const mode=payload.mode??'booking';
+      if(!['booking','auto'].includes(mode))throw Error('请选择预约模式');
+      tennis.start(payload.config,mode);
+      return snapshot();
+    }
     case 'tennisMonitor':idle();tennis.monitor(payload).catch(error=>{log(error);emit();});await Promise.resolve();return snapshot();
     case 'tennisBookAvailable':return exclusive(async signal=>{
       await tennis.haltMonitor();if(signal.aborted)throw Error('已停止');
       const candidates=tennis.availableCandidates(payload.ids);
-      tennis.configure({candidates,startAt:Date.now(),endAt:Date.now()+300000,intervalMs:3000});
+      const startAt=Date.now();
+      const endAt=payload.endAt??startAt+300000;
+      if(endAt>startAt+300000||endAt<=startAt)throw Error('预约确认已过期，请重选场次');
+      tennis.configure({candidates,startAt,endAt,intervalMs:3000});
       await tennis.run();
     },'tennis',true);
     case 'tennisStop':tennis.stop();if(operationModule==='tennis')operation?.abort();return snapshot();

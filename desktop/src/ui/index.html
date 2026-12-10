@@ -85,23 +85,23 @@
         <label>结束不晚于<select id="tn-live-before"></select></label>
         <label>刷新间隔（秒）<input id="tn-live-interval" type="number" min="3" max="60" value="5"></label>
       </div>
-      <div class="forum-actions"><div class="run-buttons"><button id="tn-live-start" class="primary">查询并持续监测</button><button id="tn-live-stop" class="secondary" disabled>停止监测</button></div><span id="tn-live-updated" class="muted" role="status" aria-live="polite">连接场馆后开始查询</span></div>
-      <p class="helper">例如选择 18:00，即列出当天 18:00 起的空闲场次。监测只查询余量；点预约后再次核对，并尝试下单最多 5 分钟。</p>
+      <div class="forum-actions"><div class="run-buttons"><button id="tn-live-start" class="primary">仅监测</button><button id="tn-live-stop" class="secondary" disabled>停止监测</button><button id="tn-live-auto" class="text-button">设置有场自动约 ↓</button></div><span id="tn-live-updated" class="muted" role="status" aria-live="polite">连接场馆后开始查询</span></div>
+      <p class="helper">仅监测会持续刷新余量。当前满场也可以在下方设置自动预约候选。</p>
       <p id="tn-live-warning" class="helper" role="status"></p>
       <div id="tn-live-slots" class="tennis-slots"><p class="empty">选择日期和时间范围，查看可预约场次。</p></div>
       <div class="forum-actions"><p id="tn-live-selection" class="helper">可以单场直接预约，也可以勾选多个作为备选；同一天只预约一场。</p><button id="tn-live-book" class="secondary" disabled>预约所选候选（0）</button></div>
     </section>
     <div class="workspace-grid tennis-grid">
-      <section class="card"><div class="section-heading"><div><span class="step">02</span><h2>安排一场网球</h2></div><span class="pill">按顺序尝试</span></div>
-        <p class="helper">每行是一个完整候选。首选无场地时依次尝试备选；同一天只提交一个订单。</p>
+      <section id="tn-task-settings" class="card"><div class="section-heading"><div><span class="step">02</span><h2>安排一场网球</h2></div></div>
+        <p class="helper">按列表顺序检查候选。可在满场时设置候选，任务生成一笔订单后结束。</p>
         <div class="time-grid"><label>场馆<select id="tn-venue"><option>东区网球场</option><option>胡晓明网球场</option></select></label><label>预约日期<input id="tn-date" type="date"></label></div>
         <div class="time-grid"><label>时间段<select id="tn-time"></select></label><label>场地编号 <span class="optional">可选</span><input id="tn-court" type="number" min="1" max="99" placeholder="留空，任意可用场地"></label></div>
         <button id="tn-add" class="secondary">＋ 加入候选</button><ol id="tn-candidates" class="tennis-candidates"></ol>
-        <div class="schedule"><div class="time-grid"><label>开始时间 <span class="optional">北京时间</span><input id="tn-start" type="datetime-local" step="1"></label><label>结束时间<input id="tn-end" type="datetime-local" step="1"></label></div>
+        <div class="schedule"><div class="time-grid"><label>定时开始 <span class="optional">北京时间</span><input id="tn-start" type="datetime-local" step="1"></label><label>预约截止 <span class="optional">北京时间</span><input id="tn-end" type="datetime-local" step="1"></label></div>
           <div class="time-grid"><label>检查间隔 <span class="optional">秒</span><input id="tn-interval" type="number" min="1" max="60" value="3"></label><div class="tennis-time-actions"><button id="tn-release" class="text-button">按首选日期计算放号时间</button><button id="tn-now" class="text-button">现在开始 · 检查 5 分钟</button></div></div>
         </div>
-        <div class="run-buttons"><button id="tn-save" class="secondary">保存配置</button><button id="tn-start-run" class="primary">启动预约 →</button><button id="tn-stop" class="secondary" disabled>停止</button></div>
-        <p class="footnote">启动后会提交订单、接受预订规定并生成微信缴费二维码，由你扫码支付。生成一单后本次任务停止。具体开放日期以网站为准。</p>
+        <div class="run-buttons"><button id="tn-save" class="secondary">保存配置</button><button id="tn-start-auto" class="secondary">有场自动约</button><button id="tn-start-run" class="primary">定时开抢</button><button id="tn-stop" class="secondary" disabled>停止</button></div>
+        <p class="footnote">有场自动约在确认后立即开始检查，间隔至少 3 秒。定时开抢会提前最多 30 秒准备。</p>
       </section>
       <section class="card tennis-result"><div class="section-heading"><div><span class="step">03</span><h2>预约与付款</h2></div><button id="tn-show" class="text-button">查看网页 ↗</button></div>
         <p id="tn-status" class="forum-status" role="status" aria-live="polite">等待设置预约。</p>
@@ -113,6 +113,15 @@
     </div>
     <section class="card log-card"><div class="section-heading"><div><span class="log-dot"></span><h2>预约记录</h2></div><span class="muted">北京时间 · 本机保存</span></div><div id="tn-logs" class="logs"></div></section>
   </section>
+  <dialog id="tn-confirm" class="card tennis-confirm" aria-labelledby="tn-confirm-title">
+    <form method="dialog">
+      <h2 id="tn-confirm-title">确认预约任务</h2>
+      <p id="tn-confirm-window" class="helper"></p>
+      <ol id="tn-confirm-candidates"></ol>
+      <p class="helper">确认即允许软件接受网站预订规定并生成最多一笔订单。请在生成二维码后自行付款。</p>
+      <div class="run-buttons"><button type="submit" value="cancel" class="secondary" autofocus>取消</button><button id="tn-confirm-start" type="submit" value="start" class="primary">确认启动</button></div>
+    </form>
+  </dialog>
   <footer>任务保存在本机。请保持软件、Edge 和网络可用；额外验证需在网页中处理。</footer>
 </main>
 <div id="toast" role="alert" hidden></div><script src="credentials.js"></script><script src="shuiyuan.js"></script><script src="tennis-availability.js"></script><script src="tennis.js"></script><script src="app.js"></script>

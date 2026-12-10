@@ -53,9 +53,16 @@ function availableSlots(fields,filters,venue,now=Date.now()){
   }
  }return slots.sort((a,b)=>a.time.localeCompare(b.time)||Number(a.court)-Number(b.court));
 }
+function matchingSlots(candidate,slots){
+ return slots.filter(slot=>slot.venue===candidate.venue&&slot.date===candidate.date&&slot.time===candidate.time&&(!candidate.court||slot.court===candidate.court))
+  .sort((a,b)=>Number(a.court)-Number(b.court));
+}
+function groupFilters({venue,date},intervalMs){
+ return {venues:[venue],date,after:'07:00',before:'22:00',intervalMs};
+}
 function accountRestriction(response){
  if(Number(response?.code)!==0||!response.data||!Object.hasOwn(response.data,'distableStatus'))throw Error('无法核实场馆账号状态，请在网页检查后重试');
  const s=response.data.distableStatus;if(![null,false,'',0,'0'].includes(s)&&!(typeof s==='string'||typeof s==='number'))throw Error('账号状态数据无法识别');
  return {disabled:!!s&&s!=0,message:String(response.data.breackInfo||'').slice(0,300)};
 }
-module.exports={VENUES,dateValue,releaseAt,candidateCopy,validateConfig,orderRecord,paymentExpiry,availabilityFilters,availableSlots,accountRestriction};
+module.exports={VENUES,dateValue,releaseAt,candidateCopy,validateConfig,orderRecord,paymentExpiry,availabilityFilters,availableSlots,matchingSlots,groupFilters,accountRestriction};

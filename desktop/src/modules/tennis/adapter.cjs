@@ -42,10 +42,40 @@ async function pageOperation({op,args}){
   await window[key].inspect();return true;
  }
  const v=all.find(v=>typeof v.handleChooseSeat==='function'&&Array.isArray(v.weekList));if(!v)throw Error('未找到场地时间表');
- if(op==='snapshot')return {venue:v.detailedData?.venueName,venueId:v.venueId,date:v.timeData?.isdate,loading:!!v.loading,dates:v.weekList.map(d=>d.isdate),selected:v.buyLists?.length||0};
+ if(op==='snapshot')return {venue:v.detailedData?.venueName,venueId:v.venueId,date:v.timeData?.isdate,loading:!!v.loading,dates:v.weekList.map(d=>d.isdate),dateId:v.weekList.find(d=>d.isdate===args.date)?.dateId,selected:v.buyLists?.length||0};
  if(op==='date'){
   if(!v.weekList.some(d=>d.isdate===args.date))return false;
   v.weekName=args.date;v.weekClick({name:args.date});return true;
+ }
+ if(op==='waitForInventory'){
+  const ready=()=>!v.loading&&v.timeData?.isdate===args.date&&v.detailedData?.venueName===args.venue&&Array.isArray(v.topSite)&&Array.isArray(v.seatArray);
+  if(ready())return true;
+  if(typeof v.$watch!=='function')return false;
+  return new Promise(resolve=>{
+   const finish=value=>{clearTimeout(timer);unwatch();resolve(value);};
+   const unwatch=v.$watch(ready,value=>{if(value)finish(true);});
+   const timer=setTimeout(()=>finish(false),args.timeout);
+  });
+ }
+ if(op==='inventory'){
+  if(v.loading||v.timeData?.isdate!==args.date||v.detailedData?.venueName!==args.venue)throw Error('场馆或日期已变化，请重新检查');
+  return v.topSite.flatMap((field,col)=>{
+   const court=/^场地\s*([1-9]\d?)$/.exec(String(field.name).trim())?.[1];
+   return (v.seatArray[col]||[]).flatMap((cell,row)=>{
+    if(cell?.status!==0&&cell?.status!=='0')return [];
+    if(!court)throw Error('无法识别场地编号，请在网页核对');
+    return [{venue:args.venue,date:args.date,time:v.period(row),court}];
+   });
+  });
+ }
+ if(op==='resetSelection'){
+  const selected=v.buyLists;
+  if(v.timeData?.isdate!==args.date||v.detailedData?.venueName!==args.venue||selected?.length!==1||selected[0].scheduleTime!==args.time||String(selected[0].subSitename).replace(/\s/g,'')!==`场地${args.court}`)return false;
+  const col=v.topSite.findIndex(field=>String(field.fieldId)===String(selected[0].subSiteId));
+  const row=(v.seatArray[col]||[]).findIndex((_,i)=>v.period(i)===args.time);
+  if(row<0)return false;
+  v.handleChooseSeat(col,row);
+  return !v.buyLists?.length;
  }
  if(op==='choose'){
   if(v.loading||v.timeData?.isdate!==args.date||v.detailedData?.venueName!==args.venue)throw Error('场馆或日期已变化，请重新检查');
@@ -68,7 +98,7 @@ async function pageOperation({op,args}){
 class TennisAdapter{
  constructor({browser,qrDir,note=()=>{}}){this.browser=browser;this.qrDir=qrDir;this.note=note;this.page=null;this.readPage=null;this.owner='';this.venues=new Map();}
  async op(op,args={},signal){guard(signal);const result=await this.page.evaluate(pageOperation,{op,args});guard(signal);return result;}
- async until(fn,signal,ms=15000){const until=Date.now()+ms;while(Date.now()<until){guard(signal);const value=await fn();if(value)return value;await wait(200,signal);}throw Error('等待页面超时，请在 Edge 中检查后重试');}
+ async until(fn,signal,ms=15000,interval=200){const until=Date.now()+ms;while(Date.now()<until){guard(signal);const value=await fn();if(value)return value;await wait(interval,signal);}throw Error('等待页面超时，请在 Edge 中检查后重试');}
  async visible(locator){return await locator.first().isVisible().catch(()=>false);}
  async clickText(page,name,signal){guard(signal);const button=page.getByRole('button',{name,exact:true});if(await this.visible(button)){await button.first().click({timeout:5000});return true;}const other=page.getByText(name,{exact:true});if(await this.visible(other)){await other.first().click({timeout:5000});return true;}return false;}
  async connect(credentials={},signal){
@@ -132,9 +162,10 @@ class TennisAdapter{
   slots.sort((a,b)=>a.time.localeCompare(b.time)||filters.venues.indexOf(a.venue)-filters.venues.indexOf(b.venue)||Number(a.court)-Number(b.court));
   return {slots,warnings};
  }
- async orders(signal){
+ async orders(signal,trace){
   const records=[];let total=Infinity;
   for(let pageNo=1;pageNo<=100;pageNo++){
+   trace?.('orderPage');
    const data=await this.read('/venue/personal/personalOrderlist',{pageNo,pageSize:50},signal);
    if(!Array.isArray(data.records)||!Number.isFinite(Number(data.total)))throw Error('无法完整读取已有订单，已暂停预约');total=Number(data.total);
    for(const r of data.records)records.push(orderRecord(r));if(records.length>=total)return records;
@@ -148,19 +179,79 @@ class TennisAdapter{
   const id=String(rows[0].venueId),detail=await this.read('/manage/venue/queryVenueById',{id},signal);const types=detail.data?.motionTypes?.filter(t=>/网球/.test(t.name));
   if(types?.length!==1||types[0].id===undefined)throw Error('未能唯一识别网球类型');const result={id,type:types[0].name,typeId:types[0].id};this.venues.set(name,result);return result;
  }
- async prepare(candidate,signal,deadline=Infinity){
-  guard(signal,deadline);const venue=await this.venue(candidate.venue,signal);
-  const url=SPORTS+'/pc/#/apointmentDetails/1/'+encodeURIComponent(venue.id)+'/'+encodeURIComponent(venue.type)+'/0';
-  await this.page.goto(url,{waitUntil:'domcontentloaded',timeout:15000});
-  // Refresh even when the hash is unchanged, so a new round never uses stale availability.
-  await this.page.reload({waitUntil:'domcontentloaded',timeout:15000});
-  await this.until(async()=>{try{const s=await this.op('snapshot',{},signal);return s.venue===candidate.venue&&!s.loading&&s.dates.length;}catch{return false;}},signal);
-  await this.checkAccount(signal);
-  if(!await this.op('date',candidate,signal))return false;
-  await this.until(async()=>{const s=await this.op('snapshot',{},signal);return !s.loading&&s.date===candidate.date;},signal);
-  guard(signal,deadline);return !!await this.op('choose',candidate,signal);
+ async detailSnapshot(candidate,signal){
+  return this.until(async()=>{
+   const snapshot=await this.op('snapshot',{date:candidate.date},signal).catch(()=>null);
+   return snapshot?.venue===candidate.venue&&!snapshot.loading&&snapshot.dates.length?snapshot:false;
+  },signal,15000,30);
  }
- async submit(candidate,signal,deadline=Infinity){
+ async warm(candidate,signal,deadline=Infinity){
+  guard(signal,deadline);
+  const venue=await this.venue(candidate.venue,signal);
+  guard(signal,deadline);
+  const url=SPORTS+'/pc/#/apointmentDetails/1/'+encodeURIComponent(venue.id)+'/'+encodeURIComponent(venue.type)+'/0';
+  if(this.page.url()!==url){
+   await this.page.goto(url,{waitUntil:'domcontentloaded',timeout:15000});
+  }
+  return this.detailSnapshot(candidate,signal);
+ }
+ async refreshDate(candidate,dateId,signal,deadline){
+  const venue=await this.venue(candidate.venue,signal);
+  const response=this.page.waitForResponse(r=>{
+   const url=new URL(r.url()),request=r.request();
+   if(url.origin!==SPORTS||url.pathname!=='/manage/fieldDetail/queryFieldSituation'||!r.ok())return false;
+   try{
+    const data=request.postDataJSON();
+    return data?.date===candidate.date&&String(data.venueId)===venue.id&&String(data.fieldType)===String(venue.typeId)&&String(data.dateId)===String(dateId);
+   }catch{return false;}
+  },{timeout:800}).then(r=>r.json()).catch(()=>null);
+  guard(signal,deadline);
+  if(!await this.op('date',candidate,signal))return false;
+  const result=await response;
+  guard(signal,deadline);
+  return result?.code!==undefined&&Number(result.code)===0&&Array.isArray(result.data);
+ }
+ async readGroup(candidate,signal,deadline=Infinity,trace){
+  this.inventoryGroup=null;
+  const current=await this.warm(candidate,signal,deadline);
+  if(current.selected)throw Error('页面已有选中场地，请清除后重新启动');
+  const refreshed=current.dateId!=null&&await this.refreshDate(candidate,current.dateId,signal,deadline);
+  if(!refreshed){
+   guard(signal,deadline);
+   trace?.('pageRefresh');
+   await this.page.reload({waitUntil:'domcontentloaded',timeout:15000});
+   await this.detailSnapshot(candidate,signal);
+   if(!await this.op('date',candidate,signal))return null;
+  }
+  guard(signal,deadline);
+  if(!await this.op('waitForInventory',{...candidate,timeout:Math.min(500,deadline-Date.now())},signal)){
+   await this.until(async()=>{
+    guard(signal,deadline);
+    const s=await this.op('snapshot',{},signal);
+    return !s.loading&&s.date===candidate.date&&s.venue===candidate.venue;
+   },signal,15000,30);
+  }
+  guard(signal,deadline);
+  const slots=await this.op('inventory',candidate,signal);
+  this.inventoryGroup=JSON.stringify([candidate.venue,candidate.date]);
+  return slots;
+ }
+ async select(candidate,signal,deadline=Infinity,trace,{reuse=true}={}){
+  if(!reuse||this.inventoryGroup!==JSON.stringify([candidate.venue,candidate.date])){
+   if(!(await this.readGroup(candidate,signal,deadline,trace))?.length)return false;
+  }
+  guard(signal,deadline);
+  return !!await this.op('choose',candidate,signal);
+ }
+ async resetSelection(candidate,signal,deadline){
+  guard(signal,deadline);
+  const reset=await this.op('resetSelection',candidate,signal).catch(()=>false);
+  if(!reset)this.inventoryGroup=null;
+ }
+ async prepare(candidate,signal,deadline=Infinity){
+  return this.select(candidate,signal,deadline,undefined,{reuse:false});
+ }
+ async submit(candidate,signal,deadline=Infinity,trace,owner=this.owner){
   await this.checkAccount(signal);
   guard(signal,deadline);if(!await this.op('verifySelection',candidate,signal))throw Error('提交前场地核验不一致');
   if(!await this.clickText(this.page,'立即下单',signal))throw Error('未找到立即下单按钮');
@@ -169,17 +260,45 @@ class TennisAdapter{
   const checkbox=consent.getByRole('checkbox');
   if(!await checkbox.isChecked())await consent.locator('label.el-checkbox').filter({hasText:'本人已认真阅读'}).click({timeout:5000});
   if(!await checkbox.isChecked())throw Error('未能确认接受预订规定，请在网页检查');
-  const responsePromise=this.page.waitForResponse(r=>new URL(r.url()).pathname==='/venue/personal/ConfirmOrder'&&r.request().method()==='POST',{timeout:20000}).then(r=>r.json()).catch(()=>null);
-  guard(signal,deadline);await consent.getByRole('button',{name:'提交订单',exact:true}).click({timeout:5000});
-  const result=await responsePromise;
+  const button=consent.getByRole('button',{name:'提交订单',exact:true});
+  await button.click({trial:true,timeout:Math.max(1,Math.min(5000,deadline-Date.now()))});
+  await this.checkOwner(owner,signal);
+  guard(signal,deadline);if(!await this.op('verifySelection',candidate,signal))throw Error('提交前场地核验不一致');
+  const submitButton=await button.elementHandle({timeout:Math.max(1,Math.min(5000,deadline-Date.now()))});
+  const page=this.page;
+  let orderRequest;
+  const trackRequest=request=>{
+   const url=new URL(request.url());
+   if(orderRequest||url.origin!==SPORTS||url.pathname!=='/venue/personal/ConfirmOrder'||request.method()!=='POST')return;
+   orderRequest=request;
+   trace?.('orderRequestSent');
+  };
+  let result;
+  try{
+   guard(signal,deadline);
+   page.on('request',trackRequest);
+   const response=page.waitForResponse(r=>r.request()===orderRequest,{timeout:20000}).then(r=>r.json()).catch(()=>null);
+   await submitButton.evaluate((node,cutoff)=>{
+    if(cutoff!==null&&Date.now()>=cutoff)throw Error('已到结束时间');
+    const dialog=node.closest('.el-dialog');
+    if(node.disabled||!node.isConnected||!node.getClientRects().length||!dialog?.querySelector('input[type="checkbox"]:checked'))throw Error('提交对话框已变化，请核对');
+    node.click();
+   },Number.isFinite(deadline)?deadline:null);
+   trace?.('submitClicked');
+   result=await response;
+  }finally{
+   page.off('request',trackRequest);
+   await submitButton.dispose().catch(()=>{});
+  }
+  if(result)trace?.('orderResponse');
   if(result&&Number(result.code)===0&&result.data){const orderId=typeof result.data==='object'?result.data.orderId:result.data;if(orderId)return {orderId:String(orderId)};}
   if(result&&Number(result.code)===1002)throw Error('网站要求滑块验证，请在 Edge 中完成后点击“核对订单”');
   // Only explicit slot contention may advance to another candidate. Unknown failures stay locked.
   if(result&&Number(result.code)!==0&&/已被预约|已被预订|场地已满|场地不可预约|无可用场地/.test(String(result.msg)))return {rejected:true,message:String(result.msg)};
   throw Error(result?.msg?`订单未完成：${String(result.msg).slice(0,150)}。请先核对订单。`:'订单结果未知，请先核对订单');
  }
- async payment(record,signal){
-  await this.checkOwner(this.owner,signal);const orders=await this.orders(signal);const order=orders.find(o=>o.orderId===record.orderId&&o.date===record.date);
+ async payment(record,signal,trace){
+  await this.checkOwner(this.owner,signal);const orders=await this.orders(signal,trace);const order=orders.find(o=>o.orderId===record.orderId&&o.date===record.date);
   if(!order)throw Error('当前账号未找到该订单，已停止支付操作');if(order.state==='success')return {paid:true};if(order.state!=='awaiting_payment')throw Error('订单状态不允许继续付款');
   // Each resume starts from the verified school order, never an arbitrary existing payment tab.
   {

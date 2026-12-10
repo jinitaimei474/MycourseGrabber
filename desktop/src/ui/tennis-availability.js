@@ -10,12 +10,18 @@ window.tennisAvailabilityUI=(()=>{
   for(const node of $('tn-live-slots').querySelectorAll('button,input'))node.disabled=!okay;
   $('tn-live-selection').textContent=selected.size?`已选 ${selected.size} 个，按勾选顺序尝试，成功一单即停止。`:'可以单场直接预约，也可以勾选多个作为备选；同一天只预约一场。';
  }
- async function book(ids){if(!usable()){window.toast('请重新查询最新空闲场次');return;}await window.invoke('tennisBookAvailable',{ids});}
+ async function book(ids){
+  if(!usable()){window.toast('请重新查询最新空闲场次');return;}
+  const candidates=ids.map(id=>current.tennis.availability.slots.find(slot=>slot.id===id));
+  const endAt=Date.now()+300000;
+  if(await window.tennisUI.confirmBooking('确认预约所选场次',candidates,endAt))await window.invoke('tennisBookAvailable',{ids,endAt});
+ }
  function render(state){
   current=state;const t=state.tennis,a=t?.availability;if(!a)return;
   if(owner!==t.owner){owner=t.owner;selected.clear();revision='';}
   for(const id of controls)$(id).disabled=state.busy;
   $('tn-live-start').disabled=state.busy||!t.connected;$('tn-live-stop').disabled=t.mode!=='monitor';
+  $('tn-live-auto').disabled=state.busy;
   const age=a.updatedAt?Date.now()-a.updatedAt:Infinity,stale=age>Math.max(15000,(a.filters?.intervalMs||0)*2);
   $('tn-live-count').textContent=a.updatedAt?`${a.slots.length} 个空闲场次`:'尚未查询';
   $('tn-live-updated').textContent=a.updatedAt?`${t.mode==='monitor'?'监测中':'已停止'} · ${new Date(a.updatedAt).toLocaleTimeString('zh-CN',{timeZone:'Asia/Shanghai',hour12:false})} 更新${stale?' · 已过期，请重新查询':a.loading?' · 刷新中':''}`:a.loading?'正在读取场次……':t.connected?'选择条件后开始查询':'连接场馆后开始查询';
@@ -37,6 +43,16 @@ window.tennisAvailabilityUI=(()=>{
  $('tn-live-after').value='18:00';$('tn-live-before').value='22:00';$('tn-live-date').value=new Date(Date.now()+86400000+28800000).toISOString().slice(0,10);
  for(const id of controls)$(id).onchange=()=>{selected.clear();revision='';if(current)render(current);};
  $('tn-live-start').onclick=()=>window.invoke('tennisMonitor',filters());$('tn-live-stop').onclick=()=>window.invoke('tennisStop');$('tn-live-book').onclick=()=>book([...selected]);
+ $('tn-live-auto').onclick=()=>{
+  const target=filters();
+  $('tn-date').value=target.date;
+  $('tn-venue').value=target.venues[0];
+  if(!(Date.parse($('tn-end').value+'+08:00')>Date.now())){
+   $('tn-end').value=new Date(Date.now()+300000+28800000).toISOString().slice(0,19);
+  }
+  $('tn-task-settings').scrollIntoView({block:'start'});
+  $('tn-time').focus({preventScroll:true});
+ };
  setInterval(()=>{if(current)render(current);},1000);
  return {render};
 })();

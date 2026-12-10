@@ -34,3 +34,7 @@
 .tennis-slot span { display: block; margin-top: 6px; font-size: 11px; color: #728374; }
 
 .credential-card{margin-bottom:20px}.credential-actions{display:flex;flex-direction:column;gap:8px}.credential-card .footnote{margin-bottom:0}
+.tennis-confirm{width:min(36rem,calc(100% - 2rem));max-height:calc(100vh - 2rem);overflow:auto}
+.tennis-confirm::backdrop{background:#13233b80}
+.tennis-confirm ol{max-height:40vh;overflow:auto;padding-left:1.75rem}
+.tennis-confirm li{padding-block:.25rem}

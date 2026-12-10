@@ -1,7 +1,7 @@
 {
   "name": "sjtu-assistant-desktop",
   "productName": "SJTU Assistant",
-  "version": "1.6.0",
+  "version": "1.6.2",
   "private": true,
   "description": "Local SJTU course, Shuiyuan and tennis assistant for Windows",
   "author": "Local SJTU Assistant Project",
@@ -14,6 +14,7 @@
     "test:browser": "node test/browser.cjs",
     "test:ui": "node test/ui.cjs",
     "test:tennis": "node test/tennis-browser.cjs && node test/tennis-availability-browser.cjs && node test/tennis-ui.cjs && node test/tennis-availability-ui.cjs",
+    "bench:tennis": "node test/tennis-performance.cjs",
     "test:package": "node test/package.cjs",
     "build": "npm run sync && node scripts/build.cjs",
     "test:credentials": "node test/credentials-ui.cjs && node test/shuiyuan-credentials.cjs"

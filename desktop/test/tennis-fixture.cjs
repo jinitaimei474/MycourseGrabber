@@ -8,7 +8,27 @@ const ajax=async o=>{let url=o.url;if(o.params)url+='?'+new URLSearchParams(o.pa
 function render(){
  root.innerHTML='';const vm={$ajax:ajax,$children:[]};root.__vue__=vm;
  if(location.hash.includes('apointmentDetails')){
-  Object.assign(vm,{venueId:'hxm',detailedData:{venueName:'胡晓明网球场'},weekList:[{isdate:'${fixtureDate}',dateId:'d1'}],timeData:{isdate:'${fixtureDate}'},loading:false,topSite:[{name:'场地1',fieldId:'f1'},{name:'场地2',fieldId:'f2'}],seatArray:[[{status:-1},{status:-1}],[{status:0},{status:-1}]],buyLists:[],allSun:'0',period:r=>r===0?'18:00-19:00':'19:00-20:00',weekClick:function(e){this.timeData={isdate:e.name};this.buyLists=[];},handleChooseSeat:function(col,row){this.buyLists=[{scheduleTime:this.period(row),subSiteId:this.topSite[col].fieldId,subSitename:this.topSite[col].name}];this.allSun='5';}});
+  const watchers=new Set();
+  Object.assign(vm,{venueId:'hxm',detailedData:{venueName:'胡晓明网球场'},weekList:[{isdate:'${fixtureDate}',dateId:'d1'}],timeData:{isdate:'${fixtureDate}'},loading:false,topSite:[],seatArray:[],buyLists:[],allSun:'0',
+   inventoryWatches:0,$watch:function(check,listener){
+    this.inventoryWatches++;
+    const notify=()=>listener(check());
+    watchers.add(notify);
+    return ()=>watchers.delete(notify);
+   },
+   period:r=>String(7+r).padStart(2,'0')+':00-'+String(8+r).padStart(2,'0')+':00',
+   weekClick:async function(e){
+    this.loading=true;
+    try{
+     const r=await ajax({url:'/manage/fieldDetail/queryFieldSituation',method:'POST',data:{fieldType:'tennis',date:e.name,venueId:'hxm',dateId:'d1'}});
+     await new Promise(resolve=>setTimeout(resolve,100));
+     this.timeData={isdate:e.name};
+     this.buyLists=[];
+     this.topSite=r.data.data.map(f=>({name:f.fieldName,fieldId:f.fieldId}));
+     this.seatArray=r.data.data.map(f=>f.priceList);
+    }finally{this.loading=false;for(const notify of watchers)notify();}
+   },
+   handleChooseSeat:function(col,row){const court=this.topSite[col];this.buyLists=this.buyLists.length?[]:[{scheduleTime:this.period(row),subSiteId:court.fieldId,subSitename:court.name}];this.allSun='5';}});
   root.innerHTML='<h1>胡晓明网球场</h1><button id="book">立即下单</button>';
   document.getElementById('book').onclick=()=>{const d=document.createElement('div');d.className='el-dialog';d.innerHTML='<label class="el-checkbox"><input type="checkbox">本人已认真阅读、充分了解并自愿接受上述规定。</label><button>提交订单</button>';root.append(d);d.querySelector('button').onclick=async()=>{if(!d.querySelector('input').checked)return;const r=await ajax({url:'/venue/personal/ConfirmOrder',method:'POST',headers:{'Content-Type':'application/json'},data:JSON.stringify({terms:true,spaces:vm.buyLists})});sessionStorage.setItem('newOrderDetailsId',r.data.data);location.hash='/orderDetails/0';};};
  }else if(location.hash.includes('orderDetails')){
@@ -20,7 +40,7 @@ function render(){
 window.addEventListener('hashchange',render);render();
 </script></body></html>`;
 async function installRoutes(context,options={}){
- const state={owner:'alice',submissions:0,portalSearch:'',terms:false,selected:'',paymentMethod:'',confirmed:false,orders:[],loggedIn:!options.loginRequired,restriction:options.restriction??0,noticeClosed:0,extraSlot:true,noticeRequests:0};
+ const state={owner:'alice',submissions:0,portalSearch:'',terms:false,selected:'',paymentMethod:'',confirmed:false,orders:[],loggedIn:!options.loginRequired,restriction:options.restriction??0,noticeClosed:0,extraSlot:true,noticeRequests:0,full:false,anotherCourt:false,inventoryRequests:0,pageLoads:0};
  await context.route('**/*',async route=>{
   const u=new URL(route.request().url()),respond=(body,type='text/html; charset=utf-8')=>route.fulfill({status:200,contentType:type,body:typeof body==='string'?body:JSON.stringify(body)});
   if(u.hostname==='my.sjtu.edu.cn')return respond('<meta charset="utf-8"><input placeholder="搜索事项"><a href="https://sports.sjtu.edu.cn/pc/" hidden>场馆预约</a><script>document.querySelector("input").onkeydown=e=>{if(e.key==="Enter"){fetch("/test-search?q="+encodeURIComponent(e.target.value));document.querySelector("a").hidden=false;}};</script>');
@@ -34,8 +54,12 @@ async function installRoutes(context,options={}){
   if(u.pathname==='/manage/venue/queryVenueById')return respond({code:0,data:{venueId:'hxm',venueName:'胡晓明网球场',motionTypes:[{id:'tennis',name:'网球'}]}},'application/json');
   if(u.pathname==='/manage/fieldDetail/queryFieldReserveSituationIsFull')return respond({code:0,data:[{date:fixtureDate,dateId:'d1'}]},'application/json');
   if(u.pathname==='/manage/fieldDetail/queryFieldSituation'){
+   state.inventoryRequests++;
    const input=JSON.parse(route.request().postData());if(input.date!==fixtureDate||input.dateId!=='d1'||input.fieldType!=='tennis'||input.venueId!=='hxm')return respond({code:500,msg:'wrong inventory scope'},'application/json');
-   const prices=Array.from({length:15},()=>({status:-1,price:5}));prices[11]={status:0,price:5};prices[13]={status:state.extraSlot?0:-1,price:8};return respond({code:0,data:[{fieldId:'f2',fieldName:'场地2',priceList:prices}]},'application/json');
+   const prices=Array.from({length:15},()=>({status:-1,price:5}));prices[11]={status:state.full?-1:0,price:5};prices[13]={status:state.full||!state.extraSlot?-1:0,price:8};
+   const fields=[{fieldId:'f2',fieldName:'场地2',priceList:prices}];
+   if(state.anotherCourt&&!state.full)fields.push({fieldId:'f3',fieldName:'场地3',priceList:prices});
+   return respond({code:0,data:fields},'application/json');
   }
   if(u.pathname==='/venue/personal/personalOrderlist')return respond({total:state.orders.length,records:state.orders},'application/json');
   if(u.pathname==='/test-paid'){state.orders.forEach(o=>o.orderstateid='1');return respond({code:0},'application/json');}
@@ -45,6 +69,7 @@ async function installRoutes(context,options={}){
    state.orders=[{pOrderid:'o1',scDate:fixtureDate,orderstateid:'0',venuename:'胡晓明网球场',countprice:'5'}];return respond({code:0,data:'o1'},'application/json');
   }
   if(u.hostname==='sports.sjtu.edu.cn'){
+   state.pageLoads++;
    const html=options.free?sportsHtml.replace("d.querySelector('button').onclick=async()=>{await fetch('/test-payment-prepare');location.href='https://cwc2.jdcw.sjtu.edu.cn/payment/pay/pay.action';};","d.querySelector('button').onclick=async()=>{await fetch('/test-paid');location.hash='/paymentResult/1';};"):sportsHtml;
    return respond(state.loggedIn?html.replace('const noticeEnabled=false;',`const noticeEnabled=${!!options.notice};`):'<meta charset="utf-8"><div id="app"><button onclick="location.href=\'https://jaccount.sjtu.edu.cn/oauth2/authorize\'">校内人员登录</button></div><script>document.getElementById("app").__vue__={};</script>');
   }

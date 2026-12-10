@@ -13,7 +13,22 @@ window.tennisUI=(()=>{
   });
   if(!candidates.length)$('tn-candidates').append(el('p','选择场馆、日期和时段后，加入首选。','helper'));
  }
- function config(){return {candidates,startAt:Date.parse($('tn-start').value+'+08:00'),endAt:Date.parse($('tn-end').value+'+08:00'),intervalMs:Number($('tn-interval').value)*1000};}
+ function config(){return {candidates:candidates.map(c=>({...c})),startAt:Date.parse($('tn-start').value+'+08:00'),endAt:Date.parse($('tn-end').value+'+08:00'),intervalMs:Number($('tn-interval').value)*1000};}
+ function confirmBooking(title,list,endAt,startAt){
+  const dialog=$('tn-confirm');
+  if(dialog.open)return Promise.resolve(false);
+  if(!list.length){window.toast('请先加入至少一个预约候选');return Promise.resolve(false);}
+  if(!Number.isFinite(endAt)||endAt<=Date.now()||(startAt!==undefined&&(!Number.isFinite(startAt)||startAt>=endAt))){
+   window.toast('请设置有效的预约开始与截止时间');return Promise.resolve(false);
+  }
+  const display=ms=>dt(ms).replace('T',' ');
+  $('tn-confirm-title').textContent=title;
+  $('tn-confirm-window').textContent=`${startAt===undefined?'确认后开始':display(startAt)+' 开始'} · ${display(endAt)} 截止（北京时间）`;
+  $('tn-confirm-candidates').replaceChildren(...list.map(c=>el('li',`${c.venue} · ${c.date} · ${c.time} · ${c.court?'场地 '+c.court:'任意场地'}`)));
+  dialog.returnValue='cancel';
+  dialog.showModal();
+  return new Promise(resolve=>dialog.addEventListener('close',()=>resolve(dialog.returnValue==='start'),{once:true}));
+ }
  async function call(action,payload){return window.invoke(action,payload);}
  function countdown(){const n=$('tn-countdown');if(!expiry){n.textContent='付款期限请以网页显示为准';return;}const seconds=Math.ceil((expiry-Date.now())/1000);n.textContent=seconds>0?`请在 ${Math.floor(seconds/60)} 分 ${String(seconds%60).padStart(2,'0')} 秒内付款`:'二维码已到付款期限，请打开网页核对订单';$('tn-qr').classList.toggle('expired',seconds<=0);}
  function render(state){
@@ -22,7 +37,7 @@ window.tennisUI=(()=>{
   if(!initialized){if(t.config){candidates=t.config.candidates;$('tn-start').value=dt(t.config.startAt);$('tn-end').value=dt(t.config.endAt);$('tn-interval').value=t.config.intervalMs/1000;}else{const day=dt(Date.now()+7*86400000).slice(0,10);$('tn-date').value=day;times(noon(day));}initialized=true;}
   const configKey=JSON.stringify(t.config);if(t.config&&configKey!==lastConfig){candidates=t.config.candidates.map(c=>({...c}));$('tn-start').value=dt(t.config.startAt);$('tn-end').value=dt(t.config.endAt);$('tn-interval').value=t.config.intervalMs/1000;}lastConfig=configKey;
   $('tn-connection').textContent=t.connected?`已连接 · ${t.owner}`:'复用专用 Edge 登录；额外验证请在网页中完成。';$('tn-status').textContent=t.warning||t.message;
-  for(const id of ['tn-connect','tn-venue','tn-date','tn-time','tn-court','tn-add','tn-start','tn-end','tn-interval','tn-release','tn-now','tn-save','tn-start-run','tn-check'])$(id).disabled=state.busy;
+  for(const id of ['tn-connect','tn-venue','tn-date','tn-time','tn-court','tn-add','tn-start','tn-end','tn-interval','tn-release','tn-now','tn-save','tn-start-run','tn-start-auto','tn-check'])$(id).disabled=state.busy;
   $('tn-stop').disabled=!(state.busy&&state.operationModule==='tennis');drawCandidates();
   $('tn-records').replaceChildren();for(const r of [...t.records].sort((a,b)=>b.updatedAt-a.updatedAt)){
    const card=el('div',undefined,'tennis-record'),title=el('strong',`${r.date} · ${labels[r.state]||r.state}`);card.append(title,el('p',r.candidate?`${r.candidate.venue} ${r.candidate.time}`:r.venue||'网站已有订单'));if(r.orderId)card.append(el('p',`订单 ${r.orderId}${r.amount?' · ¥'+r.amount:''}`,'muted'));
@@ -39,7 +54,17 @@ window.tennisUI=(()=>{
  $('tn-release').onclick=()=>{const day=candidates[0]?.date||$('tn-date').value;if(day)times(noon(day));};$('tn-now').onclick=()=>times(Date.now()+1000);
  $('tn-save').onclick=()=>call('tennisConfigure',config());
  $('tn-connect').onclick=()=>call('tennisConnect',window.credentialsUI.read());
- $('tn-start-run').onclick=async()=>{if(!current?.tennis.connected){window.toast('请先连接场馆预约');return;}if(await call('tennisConfigure',config()))await call('tennisStart');};
+ async function start(mode){
+  if(!current?.tennis.connected){window.toast('请先连接场馆预约');return;}
+  const settings=config(),auto=mode==='auto';
+  if(auto&&settings.intervalMs<3000){window.toast('有场自动约的检查间隔至少为 3 秒');return;}
+  if(await confirmBooking(auto?'确认有场自动约':'确认定时开抢',settings.candidates,settings.endAt,auto?undefined:settings.startAt)){
+   if(auto&&(!Number.isFinite(settings.startAt)||settings.startAt>=settings.endAt||settings.endAt-settings.startAt>8*86400000))settings.startAt=Date.now();
+   await call('tennisStart',{mode,config:settings});
+  }
+ }
+ $('tn-start-run').onclick=()=>start('booking');
+ $('tn-start-auto').onclick=()=>start('auto');
  $('tn-stop').onclick=()=>call('tennisStop');$('tn-show').onclick=()=>call('tennisShow');$('tn-check').onclick=()=>call('tennisCheck');setInterval(countdown,1000);
- return {render};
+ return {render,confirmBooking};
 })();
